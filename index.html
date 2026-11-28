@@ -648,13 +648,15 @@ let pending=null;          // first anchor waiting for second tap
 const ptrs=new Map();
 cv.addEventListener('pointerdown',e=>{
   initAudio(); cv.setPointerCapture(e.pointerId);
-  const he=hitEnd(e.clientX,e.clientY);
+  const he=guide?null:hitEnd(e.clientX,e.clientY);       // με μελωδία οι χορδές είναι κλειδωμένες
   if(he){
     const o=he.s[he.end==='a'?'b':'a'], d=he.s[he.end];
     he.axis = Math.abs(he.s.b.x-he.s.a.x)>=Math.abs(he.s.b.y-he.s.a.y) ? 'x' : 'y';   // κύριος άξονας της χορδής
     he.sign = Math.sign(d[he.axis]-o[he.axis])||1;                                      // από ποια πλευρά της άλλης τελίτσας είναι
     ptrs.set(e.pointerId,{x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,t:performance.now(),moved:true,trail:[],drag:he}); return; }
   const dr=drumAt(e.clientX,e.clientY);
+  if(dr && guide){ hitDrum(dr,e.clientX,e.clientY,0.9); latRecord(e.timeStamp);   // με μελωδία: όλο το τύμπανο χτυπά, δεν μετακινείται ούτε αλλάζει μέγεθος
+    ptrs.set(e.pointerId,{x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,t:performance.now(),moved:true,trail:[]}); return; }
   if(dr && Math.hypot(e.clientX-dr.x,e.clientY-dr.y)>=Math.max(dr.r-16,dr.r*0.55)){   // άκρη: σύρε για να μεγαλώσει/μικρύνει
     const off=dr.r-Math.hypot(e.clientX-dr.x,e.clientY-dr.y);
     ptrs.set(e.pointerId,{x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,t:performance.now(),moved:true,trail:[],size:{d:dr,off,on:false}}); return; }
@@ -739,12 +741,14 @@ function up(e){
   trails.push(...p.trail);
   if(p.moved || e.type==='pointercancel') return;
   const pt={x:p.x0,y:p.y0};
+  if(guide){ guideLocked(); return; }
   if(!pending){ pending={...pt,born:performance.now()}; tick(660,0.15); }
   else if(Math.hypot(pt.x-pending.x,pt.y-pending.y)<30){ const d=addDrum(pending); pending=null; hitDrum(d,d.x,d.y,0.7); }   // ίδιος κύκλος ξανά = τύμπανο
   else { addString(pending,pt); pending=null; }
 }
 cv.addEventListener('pointerup',up); cv.addEventListener('pointercancel',up);
 const trails=[];
+function guideLocked(){ toast(T('Όσο παίζει μελωδία δεν γίνονται αλλαγές. Για να σταματήσει: Μελωδία → Τέλος οδηγού','No changes while a melody is on. To stop it: Melody → End guide'),3200); }
 const HANDLE_R=24;     // ακτίνα πιασίματος τελίτσας
 function hitEnd(x,y){      // η πιο κοντινή τελίτσα μέσα στην ακτίνα πιασίματος
   let best=null,bd=HANDLE_R;
@@ -957,6 +961,8 @@ function renderLib(){
 
 /* ---------- Οδηγός μελωδίας ---------- */
 // Τραγούδια: [MIDI, διάρκεια σε χτύπους]. Δημόσιο κτήμα / παραδοσιακά.
+// ρυθμός: κάθε ομάδα γραμμάτων κρατά έναν χτύπο και τα γράμματά της τον μοιράζονται
+function parseBeat(t){ return t.trim().split(/\s+/).flatMap(g=>[...g].map(k=>[k,1/g.length])); }
 const SONGS={
   ode:{name:'Ωδή στη χαρά (Μπετόβεν)', en:'Ode to Joy (Beethoven)', beat:480, notes:[
     ...[64,64,65,67,67,65,64,62,60,60,62,64].map(m=>[m,1]),[64,1.5],[62,.5],[62,2],
@@ -968,29 +974,28 @@ const SONGS={
     [60,1],[60,1],[67,1],[67,1],[69,1],[69,1],[67,2],  [65,1],[65,1],[64,1],[64,1],[62,1],[62,1],[60,2],
     [67,1],[67,1],[65,1],[65,1],[64,1],[64,1],[62,2],  [67,1],[67,1],[65,1],[65,1],[64,1],[64,1],[62,2],
     [60,1],[60,1],[67,1],[67,1],[69,1],[69,1],[67,2],  [65,1],[65,1],[64,1],[64,1],[62,1],[62,1],[60,2]]},
-  // 'K' = μεγάλο τύμπανο, 'S' = ταμπούρο/παλαμάκι. Τα τραγούδια με κρουστά στήνουν και δύο τύμπανα.
-  jingle:{name:'Τζίνγκλ Μπελς (ρεφρέν) 🥁', en:'Jingle Bells (chorus) 🥁', beat:330, notes:[
+  jingle:{name:'Τζίνγκλ Μπελς (ρεφρέν)', en:'Jingle Bells (chorus)', beat:330, notes:[
     [64,1],[64,1],[64,1],['S',1], [64,1],[64,1],[64,1],['S',1], [64,1],[67,1],[60,1.5],[62,.5], [64,2],['K',1],['S',1],
     [65,1],[65,1],[65,1.5],[65,.5], [65,1],[64,1],[64,1],[64,.5],[64,.5], [64,1],[62,1],[62,1],[64,1], [62,2],['S',1],[67,1],['K',1],['S',1]]},
-  saints:{name:'Όταν οι άγιοι (When the Saints) 🥁', en:'When the Saints Go Marching In 🥁', beat:300, notes:[
+  saints:{name:'Όταν οι άγιοι (When the Saints)', en:'When the Saints Go Marching In', beat:300, notes:[
     [60,1],[64,1],[65,1],[67,2],['S',1],['S',1], [60,1],[64,1],[65,1],[67,2],['S',1],['S',1],
     [60,1],[64,1],[65,1],[67,2],[64,2],[60,2],[64,2],[62,3],['S',1],
     [64,1],[64,1],[62,1],[60,3],[60,1],[64,2],[67,2],[67,1],[65,3],['S',1],
     [64,1],[65,1],[67,2],[64,2],[60,2],[62,2],[60,2],['K',1],['S',1]]},
-  bella:{name:'Μπέλα τσάο (ιταλικό λαϊκό) 🥁', en:'Bella Ciao (Italian folk) 🥁', beat:330, notes:[
+  bella:{name:'Μπέλα τσάο (ιταλικό λαϊκό)', en:'Bella Ciao (Italian folk)', beat:330, notes:[
     [64,.5],[69,.5],[71,.5],[72,.5],[69,1],['S',1], [64,.5],[69,.5],[71,.5],[72,.5],[69,1],['S',1],
     [64,.5],[69,.5],[71,.5],[72,1],[71,.5],[69,.5],[72,1],[71,.5],[69,.5],[76,1],[76,1],[76,1],['K',.5],['S',.5],
     [76,.5],[74,.5],[76,.5],[77,.5],[77,2], [77,.5],[76,.5],[74,.5],[77,.5],[76,2],
     [76,.5],[74,.5],[72,.5],[71,1],[76,1],[72,1],[71,1],[69,1],['K',1],['S',1]]},
-  korob:{name:'Κορομπέινικι (ρώσικο λαϊκό) 🥁', en:'Korobeiniki (Russian folk) 🥁', beat:380, notes:[
+  korob:{name:'Κορομπέινικι (ρώσικο λαϊκό)', en:'Korobeiniki (Russian folk)', beat:380, notes:[
     [76,1],[71,.5],[72,.5],[74,1],[72,.5],[71,.5], [69,1],[69,.5],[72,.5],[76,1],[74,.5],[72,.5],
     [71,1.5],[72,.5],[74,1],[76,1], [72,1],[69,1],[69,1],['S',1],
     ['K',.5],[74,1],[77,.5],[81,1],[79,.5],[77,.5], [76,1.5],[72,.5],[76,1],[74,.5],[72,.5],
     [71,1],[71,.5],[72,.5],[74,1],[76,1], [72,1],[69,1],[69,1],['K',.5],['S',.5]]},
-  mountain:{name:'Στη σπηλιά του βασιλιά του βουνού (Γκριγκ) 🥁', en:'In the Hall of the Mountain King (Grieg) 🥁', beat:420, notes:[
+  mountain:{name:'Στη σπηλιά του βασιλιά του βουνού (Γκριγκ)', en:'In the Hall of the Mountain King (Grieg)', beat:420, notes:[
     [59,.5],[61,.5],[62,.5],[64,.5],[66,.5],[62,.5],[66,1], [65,.5],[61,.5],[65,1],[64,.5],[60,.5],[64,1],['K',.5],['S',.5],
     [59,.5],[61,.5],[62,.5],[64,.5],[66,.5],[62,.5],[66,.5],[71,.5], [69,.5],[66,.5],[62,.5],[66,.5],[69,2],['K',.5],['K',.5],['S',1]]},
-  jacques:{name:'Αδελφέ Ιάκωβε (Frère Jacques) 🥁', en:'Frère Jacques 🥁', beat:420, notes:[
+  jacques:{name:'Αδελφέ Ιάκωβε (Frère Jacques)', en:'Frère Jacques', beat:420, notes:[
     [60,1],[62,1],[64,1],[60,1], [60,1],[62,1],[64,1],[60,1], [64,1],[65,1],[67,1],['S',1], [64,1],[65,1],[67,1],['S',1],
     [67,.5],[69,.5],[67,.5],[65,.5],[64,1],[60,1], [67,.5],[69,.5],[67,.5],[65,.5],[64,1],[60,1],
     [60,1],[55,1],[60,1],['K',1], [60,1],[55,1],[60,1],['K',.5],['S',.5]]},
@@ -1004,8 +1009,10 @@ const SONGS={
   ballad:{name:'Μπαλάντα σε Μι ελάσσονα (κιθάρα)', en:'Ballad in E minor (guitar)', beat:300, sound:'guitar', notes:[   // πρωτότυπη: Μι-, Ντο, Σολ, Ρε
     ...[40,55,59,64,59,55, 48,55,60,64,60,55, 43,55,59,62,59,55, 50,57,62,66,62,57].map(m=>[m,1]),
     [40,1],[55,1],[64,1],[66,1],[67,2], [62,1],[66,1],[64,1],[62,1],[59,2], [40,1],[55,1],[59,1],[64,3]]},
+  // Μόνο κρουστά: 'K' = μεγάλο τύμπανο, 'S' = ταμπούρο/παλαμάκι. Κάθε τραγούδι έχει ή χορδές ή κρουστά.
+  rock:{name:'Ροκ ρυθμός', en:'Rock beat', beat:380, notes:parseBeat(
+    'K S KK S  K S KK S  K S KK S  K K S S  K S KK S  K S KK S  KK S KK S  SS SS K')},
 };
-const isDrumNote=n=>typeof n[0]==='string';
 const DRUM_KIND={K:{r:1,el:'Μεγάλο τύμπανο',en:'Kick drum',edge:0}, S:{r:0.72,el:'Ταμπούρο',en:'Snare',edge:0.85}};
 
 /* ---------- Δικά σου τραγούδια: νότες ή ταμπλατούρα κιθάρας ---------- */
@@ -1065,11 +1072,19 @@ function parseSongText(txt){
 }
 let mySongs=[]; try{ mySongs=JSON.parse(localStorage.getItem('arpa.songs')||'[]'); }catch(e){}
 function storeMySongs(){ try{ localStorage.setItem('arpa.songs',JSON.stringify(mySongs)); }catch(e){} }
+const isDrumNote=n=>typeof n[0]==='string';
+// Ένα τραγούδι έχει ή χορδές ή κρουστά. Αν υπάρχουν νότες, τα K / S δεν χτυπιούνται: ο χρόνος τους προστίθεται στην προηγούμενη νότα, ώστε να μη χαλάει ο ρυθμός.
+function oneKind(notes){
+  if(notes.every(isDrumNote)) return notes;
+  const out=[];
+  for(const [m,d] of notes){ if(typeof m!=='string') out.push([m,d]); else if(out.length) out[out.length-1][1]+=d; }
+  return out;
+}
+for(const k in SONGS) SONGS[k].notes=oneKind(SONGS[k].notes);
 function syncMySongs(){
   for(const k of Object.keys(SONGS)) if(k.startsWith('u_')) delete SONGS[k];
   mySongs.forEach(u=>{ const r=parseSongText(u.text); if(!r.notes.length) return;
-    SONGS['u_'+u.id]={name:'★ '+u.name, en:'★ '+u.name, beat:u.beat, sound:u.sound||undefined, notes:r.notes, mine:true,
-      drumsMark:r.notes.some(isDrumNote)}; });
+    SONGS['u_'+u.id]={name:'★ '+u.name, en:'★ '+u.name, beat:u.beat, sound:u.sound||undefined, notes:oneKind(r.notes), mine:true}; });
 }
 syncMySongs();
 let melEdit=null;   // {id?, name, text, beat, sound} όσο είναι ανοιχτός ο επεξεργαστής
@@ -1088,9 +1103,9 @@ function layoutGuide(key){
   const horiz=H>=W;                                        // πορτραίτο: οριζόντιες χορδές, η μία πάνω από την άλλη
   // ελεύθερος χώρος ανάμεσα στην πάνω μπάρα και την κάτω βάση (+ περιθώριο για το βελάκι και τα ονόματα νοτών)
   const lo=horiz?INSET.top+70:70, full=(horiz?H-INSET.bottom-80:W)-(horiz?0:70);
-  const R=Math.min(62,Math.max(40,Math.min(W,H)*0.14));    // τα τύμπανα του τραγουδιού μπαίνουν κάτω (πορτραίτο) ή δεξιά
-  const hi=kinds.length&&n? full-2*R-30 : full;
-  const byKind=new Map(), dc=n? full-R : (lo+full)/2;
+  const R=Math.min(80,Math.max(40,Math.min(W,H)*0.16));    // μέγεθος τυμπάνων σε τραγούδι με κρουστά
+  const hi=full;
+  const byKind=new Map(), dc=(lo+full)/2;
   kinds.forEach((k,i)=>{ const f=(i+1)/(kinds.length+1);
     const d=addDrum(horiz?{x:W*f,y:dc}:{x:dc,y:H*f}, R*DRUM_KIND[k].r); d.kind=k; d.label=T(DRUM_KIND[k].el,DRUM_KIND[k].en); byKind.set(k,d); });
   const spacing=Math.min(95,n>1?(hi-lo)/(n-1):0);
@@ -1175,12 +1190,12 @@ function drawGuide(now,gs){
     }
     if(gs.easy) drawSweep(now);
     cx.fillStyle='rgba(255,255,255,.8)'; cx.font='bold 15px system-ui';
-    cx.fillText((gs.easy?T('Επόμενη νότα: ','Next note: '):'')+t.label,W/2,H-INSET.bottom-46);
+    cx.fillText((gs.easy?(t.r!=null?T('Επόμενο: ','Next: '):T('Επόμενη νότα: ','Next note: ')):'')+t.label,W/2,H-INSET.bottom-46);
   }
   if(g.pop && now-g.pop.born<800){                          // η νότα που μόλις έπαιξε, ανεβαίνει και σβήνει
     const k=(now-g.pop.born)/800; cx.fillStyle='rgba(255,230,160,'+(1-k)+')'; cx.font='bold 20px system-ui'; cx.fillText(g.pop.text,g.pop.x,g.pop.y-14-28*k); }
   cx.fillStyle='rgba(255,255,255,.6)'; cx.font='12px system-ui';
-  for(const d of drums) if(d.label) cx.fillText(d.label,d.x,d.y+d.r+18);
+  for(const d of drums) if(d.label) cx.fillText(d.label,d.x,d.y+d.r+32);
   const frac=g.idx/g.seq.length;                            // πρόοδος
   cx.fillStyle='rgba(255,255,255,.12)'; cx.fillRect(W*0.2,H-INSET.bottom-30,W*0.6,4);
   cx.fillStyle='rgba(255,214,120,.9)'; cx.fillRect(W*0.2,H-INSET.bottom-30,W*0.6*frac,4);
@@ -1209,6 +1224,8 @@ function renderEditor(){
     if(!ta.value.trim()){ msg.innerHTML=''; return r; }
     let h=r.tab?'🎸 '+T('Ταμπλατούρα: ','Tab: '):'';
     h+=n.length+T(' νότες',' notes')+(dr?' + '+dr+T(' χτυπήματα τυμπάνου',' drum hits'):'')+' · '+pitches+T(' χορδές',' strings');
+    if(n.length&&dr) h+='<br><span style="color:#ffd27a">'+T('Ένα τραγούδι έχει ή χορδές ή κρουστά: τα K / S δεν θα χτυπιούνται (ο χρόνος τους μένει στην προηγούμενη νότα). Για κρουστά γράψε μόνο K και S.','A song uses either strings or drums: K / S won’t be played (their time goes to the previous note). For drums, type only K and S.')+'</span>';
+    else if(dr) h='🥁 '+dr+T(' χτυπήματα τυμπάνου',' drum hits');
     if(r.bad.length) h+='<br><span style="color:#ff8a8a">'+T('Δεν κατάλαβα: ','Not understood: ')+r.bad.slice(0,6).map(b=>b.replace(/[<&]/g,'')).join(', ')+'</span>';
     if(pitches>18) h+='<br><span style="color:#ffd27a">'+T('Πολλές διαφορετικές νότες: οι χορδές θα είναι πολύ κοντά. Δοκίμασε μικρότερο κομμάτι.','Many different notes: strings will be very close. Try a shorter part.')+'</span>';
     msg.innerHTML=h; return r; };
@@ -1235,14 +1252,14 @@ function renderEditor(){
     row.append(del); }
   const help=document.createElement('p');
   help.innerHTML=T(
-    '<b>Νότες:</b> <code>Ντο Ρε Μι Φα Σολ Λα Σι</code> (ή <code>C D E F G A B</code>). Δίεση/ύφεση: <code>Φα#</code>, <code>Σιb</code>. Πιο ψηλά ή χαμηλά: <code>Μι5</code>, <code>Μι3</code> (αλλιώς 4). Διάρκεια: <code>Μι:2</code> διπλή, <code>Μι:1/2</code> μισή, ή <code>-</code> μετά τη νότα για να κρατήσει περισσότερο. Κρουστά: <code>K</code> μεγάλο τύμπανο, <code>S</code> ταμπούρο.<br><br><b>Ταμπλατούρα:</b> αντέγραψε τις 6 γραμμές της κιθάρας (<code>e|--0--2--|</code> … <code>E|--------|</code>) από όποια σελίδα θες και επικόλλησέ τες εδώ, όσα κομμάτια κι αν είναι. Ο αριθμός είναι το τάστο, το 0 η ανοιχτή χορδή. Οι παύλες ανάμεσα δείχνουν πόσο κρατά κάθε νότα. Αν βγει πολύ γρήγορο ή αργό, άλλαξε την ταχύτητα. Οι συγχορδίες παίζονται σαν γρήγορο άρπισμα.<br><br>Τα τραγούδια σου μένουν μόνο σε αυτή τη συσκευή.',
-    '<b>Notes:</b> <code>C D E F G A B</code> (or <code>Do Re Mi…</code>). Sharp/flat: <code>F#</code>, <code>Bb</code>. Higher or lower: <code>E5</code>, <code>E3</code> (default 4). Length: <code>E:2</code> double, <code>E:1/2</code> half, or <code>-</code> after a note to hold it longer. Drums: <code>K</code> kick, <code>S</code> snare.<br><br><b>Tab:</b> copy the 6 guitar lines (<code>e|--0--2--|</code> … <code>E|--------|</code>) from any page and paste them here, as many blocks as you like. Numbers are frets, 0 is the open string. The dashes between show how long each note lasts. If it comes out too fast or slow, change the speed. Chords are played as a quick arpeggio.<br><br>Your songs stay on this device only.');
+    '<b>Νότες:</b> <code>Ντο Ρε Μι Φα Σολ Λα Σι</code> (ή <code>C D E F G A B</code>). Δίεση/ύφεση: <code>Φα#</code>, <code>Σιb</code>. Πιο ψηλά ή χαμηλά: <code>Μι5</code>, <code>Μι3</code> (αλλιώς 4). Διάρκεια: <code>Μι:2</code> διπλή, <code>Μι:1/2</code> μισή, ή <code>-</code> μετά τη νότα για να κρατήσει περισσότερο. Κρουστά (τραγούδι χωρίς νότες): <code>K</code> μεγάλο τύμπανο, <code>S</code> ταμπούρο.<br><br><b>Ταμπλατούρα:</b> αντέγραψε τις 6 γραμμές της κιθάρας (<code>e|--0--2--|</code> … <code>E|--------|</code>) από όποια σελίδα θες και επικόλλησέ τες εδώ, όσα κομμάτια κι αν είναι. Ο αριθμός είναι το τάστο, το 0 η ανοιχτή χορδή. Οι παύλες ανάμεσα δείχνουν πόσο κρατά κάθε νότα. Αν βγει πολύ γρήγορο ή αργό, άλλαξε την ταχύτητα. Οι συγχορδίες παίζονται σαν γρήγορο άρπισμα.<br><br>Τα τραγούδια σου μένουν μόνο σε αυτή τη συσκευή.',
+    '<b>Notes:</b> <code>C D E F G A B</code> (or <code>Do Re Mi…</code>). Sharp/flat: <code>F#</code>, <code>Bb</code>. Higher or lower: <code>E5</code>, <code>E3</code> (default 4). Length: <code>E:2</code> double, <code>E:1/2</code> half, or <code>-</code> after a note to hold it longer. Drums (a song with no notes): <code>K</code> kick, <code>S</code> snare.<br><br><b>Tab:</b> copy the 6 guitar lines (<code>e|--0--2--|</code> … <code>E|--------|</code>) from any page and paste them here, as many blocks as you like. Numbers are frets, 0 is the open string. The dashes between show how long each note lasts. If it comes out too fast or slow, change the speed. Chords are played as a quick arpeggio.<br><br>Your songs stay on this device only.');
   B.append(nm,ta,msg,spL,sp,so,row,help); check();
 }
 function renderMel(){
   if(melEdit) return renderEditor();
   const B=sheetHead(melEl,T('Οδηγός μελωδίας','Melody guide'));
-  const sel=document.createElement('select'); sel.innerHTML=Object.entries(SONGS).map(([k,v])=>`<option value="${k}">${T(v.name,v.en)}</option>`).join('');
+  const sel=document.createElement('select'); sel.innerHTML=Object.entries(SONGS).map(([k,v])=>`<option value="${k}">${v.notes.some(isDrumNote)?T('🥁 Κρουστά','🥁 Drums'):T('🎵 Χορδές','🎵 Strings')} · ${T(v.name,v.en).replace(/[<&]/g,'')}</option>`).join('');
   if(guide && SONGS[guide.key]) sel.value=guide.key;
   const lv=document.createElement('div'); lv.className='lv';
   [1,2,3].forEach(n=>{ const b=document.createElement('button'); b.textContent=T('Επίπεδο ','Level ')+n; b.classList.toggle('on',(guide?guide.level:melLevel)===n);
@@ -1266,7 +1283,7 @@ function renderMel(){
   const updEd=()=>ed.style.display=sel.value.startsWith('u_')?'':'none'; sel.addEventListener('change',updEd); updEd();
   mine.append(add,ed);
   const p=document.createElement('p');
-  p.innerHTML=T('Το πρόγραμμα στήνει μία χορδή για κάθε νότα του τραγουδιού. Ακολούθα το βελάκι: ξεκίνα το δάχτυλο από την τελίτσα με τον κύκλο και σύρε το ως την μύτη του βέλους, ώστε να χτυπήσεις μόνο εκείνη τη χορδή. Στο επίπεδο 2 φαίνεται μόνο η χορδή που ακολουθεί, στο 3 τίποτα (η βοήθεια επιστρέφει αν κολλήσεις). Όταν τελειώσεις το τραγούδι, ανεβαίνεις επίπεδο.','The app lays out one string for each note of the song. Follow the arrow: start your finger on the circled dot and drag it to the tip of the arrow, so you hit only that string. At level 2 only the next string is shown, at level 3 nothing (help comes back if you get stuck). When you finish the song, you go up a level.');
+  p.innerHTML=T('Το πρόγραμμα στήνει μία χορδή για κάθε νότα του τραγουδιού. Ακολούθα το βελάκι: ξεκίνα το δάχτυλο από την τελίτσα με τον κύκλο και σύρε το ως την μύτη του βέλους, ώστε να χτυπήσεις μόνο εκείνη τη χορδή. Στο επίπεδο 2 φαίνεται μόνο η χορδή που ακολουθεί, στο 3 τίποτα (η βοήθεια επιστρέφει αν κολλήσεις). Όταν τελειώσεις το τραγούδι, ανεβαίνεις επίπεδο. Στα τραγούδια με κρουστά χτύπα το τύμπανο εκεί που δείχνει η τελίτσα. Όσο παίζει μελωδία δεν μπαίνουν νέες χορδές ή τύμπανα.','The app lays out one string for each note of the song. Follow the arrow: start your finger on the circled dot and drag it to the tip of the arrow, so you hit only that string. At level 2 only the next string is shown, at level 3 nothing (help comes back if you get stuck). When you finish the song, you go up a level. In drum songs, hit the drum where the dot shows. While a melody is on you can’t add strings or drums.');
   const h1=document.createElement('h4'); h1.textContent=T('Τραγούδι','Song');
   const h2=document.createElement('h4'); h2.textContent=T('Δυσκολία','Difficulty');
   const h3=document.createElement('h4'); h3.textContent=T('Δικά σου','Your own');
@@ -1319,6 +1336,7 @@ function toast(msg,ms=2600){ toastEl.textContent=msg; toastEl.classList.add('sho
 let cleared=null;
 const undoBtn=document.getElementById('undo'), clearBtn=document.getElementById('clear');
 undoBtn.onclick=()=>{ if(pending){pending=null;return;}
+  if(guide){ guideLocked(); return; }
   if(!strings.length && !drums.length && cleared){
     strings.push(...cleared.strings); drums.push(...cleared.drums); guide=cleared.guide; if(guide) guide.lastAdv=performance.now();
     cleared=null; updCount(); toast(T('Επανήλθαν όλα','Everything is back')); return; }
