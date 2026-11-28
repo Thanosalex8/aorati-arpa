@@ -550,8 +550,9 @@ function updCount(){ const n=strings.length, d=drums.length;
 /* ---------- Τύμπανα: δεύτερο πάτημα στον ίδιο κύκλο ---------- */
 const drums=[];
 const DRUM_HUE=28;
+const drumR0=()=>Math.min(90,Math.max(50,Math.min(W,H)*0.13));   // αρχικό μέγεθος κρουστού
 function addDrum(pt,r){
-  const d={x:pt.x,y:pt.y,r:r||Math.min(90,Math.max(50,Math.min(W,H)*0.13)),born:performance.now(),t0:0,amp:0};
+  const d={x:pt.x,y:pt.y,r:r||drumR0(),born:performance.now(),t0:0,amp:0};
   drums.push(d); updCount(); tutEv('drum'); return d;
 }
 const DRUM_MIN=28, drumMax=()=>Math.max(110,Math.min(W,H)*0.3);
@@ -674,7 +675,7 @@ cv.addEventListener('pointermove',e=>{
       s[end]={x:nx,y:ny}; s.len=Math.max(1,Math.hypot(s.b.x-s.a.x,s.b.y-s.a.y));
       applyPitch(s);
       const o=s[end==='a'?'b':'a'], diff=(p.drag.axis==='x'?nx-o.x:ny-o.y)*p.drag.sign;
-      s.deleting = diff < -6;                            // πέρασε πέρα από την άλλη τελίτσα = θα διαγραφεί
+      s.deleting = diff < -6 || Math.hypot(nx-o.x,ny-o.y) < 34;   // έφτασε δίπλα στην άλλη τελίτσα ή πέρα από αυτή = θα διαγραφεί
       if(!s.deleting && s.midi!==old && now-(s.tPrev||0)>60){ s.tPrev=now; previewNote(s); }
       p.x=nx;p.y=ny;p.t=now; continue;
     }
@@ -1316,7 +1317,7 @@ const TUT=[
   {ev:'drum',   el:'Φτιάξε κρουστό: πάτα σε ένα σημείο και μετά ξανά στο ίδιο σημείο.', en:'Make a drum: tap a spot, then tap the same spot again.'},
   {ev:'hit',    el:'Χτύπα το κρουστό. Στο κέντρο ακούγεται βαθύ, στην άκρη πιο ψηλό.', en:'Hit the drum. The center sounds deep, the edge higher.'},
   {ev:'delDrum',el:'Σβήσε το κρουστό: πιάσε την άκρη του και σύρε προς το κέντρο ώσπου να γίνει κόκκινο. Μετά άφησε το δάχτυλο.', en:'Delete the drum: grab its edge and drag toward the center until it turns red. Then lift your finger.'},
-  {ev:'delString',el:'Σβήσε μια χορδή: πιάσε τη μία τελίτσα της και σύρε την πέρα από την άλλη ώσπου να γίνει κόκκινη. Μετά άφησε το δάχτυλο.', en:'Delete a string: grab one of its end dots and drag it past the other one until it turns red. Then lift your finger.'},
+  {ev:'delString',el:'Σβήσε μια χορδή: πιάσε τη μία τελίτσα της και σύρε την ως δίπλα στην άλλη, ώσπου να γίνει κόκκινη. Μετά άφησε το δάχτυλο.', en:'Delete a string: grab one of its end dots and drag it next to the other one until it turns red. Then lift your finger.'},
 ];
 let tut=null;   // {i}: βήμα του οδηγού
 let delWas='', helpPulse=null; const delBar=document.getElementById('delBar');
@@ -1440,20 +1441,35 @@ function frame(now){
       cx.setLineDash([6,8]); cx.lineDashOffset=-now/40; cx.beginPath(); cx.moveTo(pending.x,pending.y); cx.lineTo(tx,ty);
       cx.strokeStyle='rgba(124,243,255,.4)'; cx.lineWidth=1.5; cx.stroke(); cx.setLineDash([]); return {tx,ty}; };
     // σημείο μακριά από χορδές και κρουστά, ώστε το πάτημα να μην πιάσει κάτι που υπάρχει ήδη
-    const freeSpot=()=>{
-      const lim=(tutEl.classList.contains('show')?tutEl.getBoundingClientRect().top:H-INSET.bottom)-90, top=INSET.top+50;   // όχι κάτω από την κάρτα του οδηγού
-      const far=(x,y)=>strings.every(s=>Math.hypot(s.a.x-x,s.a.y-y)>70&&Math.hypot(s.b.x-x,s.b.y-y)>70&&distSeg(x,y,s)>45&&distSeg(x,y+66,s)>35)&&drums.every(d=>Math.hypot(d.x-x,d.y-y)>d.r+60&&Math.hypot(d.x-x,d.y-y-66)>d.r+20);   // και η ετικέτα από κάτω
-      for(let k=0;k<12;k++){ const y=cy+(k%2?1:-1)*Math.ceil(k/2)*40; if(y<top||y>lim) continue;   // από το κέντρο προς τα έξω
-        for(const fx of [.28,.5,.72]) if(far(W*fx,y)) return {x:W*fx,y}; }
-      return {x:W*.28,y:Math.min(cy,lim)}; };
+    // σημείο μακριά από χορδές και κρουστά, ώστε το πάτημα να μην πιάσει κάτι που υπάρχει ήδη.
+    // clr: πόσο χώρο πιάνει αυτό που θα φτιαχτεί εκεί (για κρουστό η ακτίνα του). lab: πόσο κάτω μπαίνει η ετικέτα.
+    const freeSpot=(clr=0)=>{
+      const bot=tutEl.classList.contains('show')?tutEl.getBoundingClientRect().top:H-INSET.bottom, top=INSET.top+40+clr, lim=bot-clr-16;   // όχι κάτω από την κάρτα του οδηγού
+      // πόσος ελεύθερος χώρος μένει γύρω από το σημείο (χορδές, τελίτσες, κρουστά)
+      const room=(x,y)=>{ let m=1e9;
+        for(const s of strings) m=Math.min(m,distSeg(x,y,s),Math.hypot(s.a.x-x,s.a.y-y)-25,Math.hypot(s.b.x-x,s.b.y-y)-25);
+        for(const d of drums) m=Math.min(m,Math.hypot(d.x-x,d.y-y)-d.r);
+        return m-clr; };
+      const xs=[.28,.5,.72,.15,.85].map(f=>Math.min(W-24-clr,Math.max(24+clr,W*f)));
+      let best=null;
+      for(let k=0;k<40;k++){ const y=cy+(k%2?1:-1)*Math.ceil(k/2)*20; if(y<top||y>lim) continue;   // από το κέντρο προς τα έξω
+        for(const x of xs){ const r=room(x,y); if(r>=45) { best={x,y,r}; k=99; break; } if(!best||r>best.r) best={x,y,r}; } }
+      if(!best) best={x:W*.5,y:cy};
+      // ετικέτα από κάτω, ή από πάνω αν κάτω δεν χωράει ή πέφτει σε χορδή
+      cx.font='600 14px system-ui'; const hw=cx.measureText(T('Πατήστε εδώ','Tap here')).width/2+12;   // μισό πλάτος ετικέτας
+      const dn=Math.max(66,clr+30), up=Math.max(56,clr+26), sd=Math.max(30,clr+8)+hw;
+      const ok=(lx,ly)=>ly>INSET.top+20 && ly+20<bot && lx-hw>=4 && lx+hw<=W-4 && strings.every(s=>distSeg(lx,ly,s)>30&&distSeg(lx-hw+10,ly,s)>20&&distSeg(lx+hw-10,ly,s)>20);
+      const opts=[[0,dn],[sd,0],[-sd,0],[0,-up]];
+      const o=opts.find(([dx,dy])=>ok(best.x+dx,best.y+dy))||opts[3];
+      return {x:best.x,y:best.y,lab:o[1],lx:o[0]}; };
     if(tStep){                                     // οδηγός βοήθειας (κρύβεται όσο κάτι πάει να σβηστεί, για να φαίνεται το κόκκινο)
       if(delNow){}
       else if(tStep==='string'){
-        if(!pending){ const q=freeSpot(); dot(q.x,q.y); label(T('Πατήστε εδώ','Tap here'),q.x,q.y+66); }
+        if(!pending){ const q=freeSpot(); dot(q.x,q.y); label(T('Πατήστε εδώ','Tap here'),q.x+q.lx,q.y+q.lab); }
         else { const {tx,ty}=toOther(); dot(tx,ty); label(T('Πατήστε εδώ για το άλλο άκρο','Tap here for the other end'),tx,ty-56); }
       } else if(tStep==='pluck' && strings.length) strum(strings[strings.length-1]);
       else if(tStep==='drum'){
-        if(!pending){ const q=freeSpot(); dot(q.x,q.y); label(T('Πατήστε εδώ','Tap here'),q.x,q.y+66); }
+        if(!pending){ const q=freeSpot(drumR0()+10); dot(q.x,q.y); label(T('Πατήστε εδώ','Tap here'),q.x+q.lx,q.y+q.lab); }
         else { dot(pending.x,pending.y); label(T('Πατήστε ξανά στο ίδιο σημείο','Tap the same spot again'),pending.x,pending.y-56); }
       } else if(tStep==='hit' && drums.length){ const d=drums[drums.length-1]; dot(d.x,d.y); }
       else if(tStep==='delDrum' && drums.length){          // από την άκρη προς το κέντρο
@@ -1464,11 +1480,11 @@ function frame(now){
         label(T('Σύρε προς τα μέσα','Drag inward'),d.x,d.y-d.r-26); }
       else if(tStep==='delString' && strings.length){      // από τη μία τελίτσα πέρα από την άλλη
         const s=strings[strings.length-1], ux=(s.b.x-s.a.x)/s.len, uy=(s.b.y-s.a.y)/s.len;
-        const ex=s.b.x+ux*40, ey=s.b.y+uy*40, x=s.a.x+(ex-s.a.x)*ph, y=s.a.y+(ey-s.a.y)*ph;
+        const ex=s.b.x-ux*14, ey=s.b.y-uy*14, x=s.a.x+(ex-s.a.x)*ph, y=s.a.y+(ey-s.a.y)*ph;
         cx.globalAlpha=.6; cx.beginPath(); cx.moveTo(s.a.x,s.a.y); cx.lineTo(ex,ey); cx.strokeStyle='#ff8a8a'; cx.lineWidth=2; cx.setLineDash([6,8]); cx.stroke(); cx.setLineDash([]);
         const an=Math.atan2(uy,ux); cx.beginPath(); cx.moveTo(ex,ey); cx.lineTo(ex-12*Math.cos(an-.45),ey-12*Math.sin(an-.45)); cx.moveTo(ex,ey); cx.lineTo(ex-12*Math.cos(an+.45),ey-12*Math.sin(an+.45)); cx.stroke();
         cx.globalAlpha=1; dot(s.a.x,s.a.y); cx.beginPath(); cx.arc(x,y,8,0,7); cx.fillStyle='#ff8a8a'; cx.fill();
-        label(T('Σύρε την τελίτσα πέρα από την άλλη','Drag this dot past the other one'),(s.a.x+s.b.x)/2,Math.min(s.a.y,s.b.y)-34); }
+        label(T('Σύρε την τελίτσα ως δίπλα στην άλλη','Drag this dot next to the other one'),(s.a.x+s.b.x)/2,Math.min(s.a.y,s.b.y)-34); }
     }
     else if(!strings.length && !pending){ dot(W*.28,cy); label(T('Πατήστε εδώ','Tap here'),W*.28,cy+66); }
     else if(pending){
