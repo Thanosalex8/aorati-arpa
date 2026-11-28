@@ -663,7 +663,11 @@ cv.addEventListener('pointerdown',e=>{
     p.hold.timer=setTimeout(()=>{ if(ptrs.get(e.pointerId)!==p) return;   // κρατάς το δάχτυλο ακίνητο = το τύμπανο «σηκώνεται» και μετακινείται
       p.hold.on=true; dr.moving=true; if(navigator.vibrate) navigator.vibrate(15); },420);
     ptrs.set(e.pointerId,p); return; }
-  ptrs.set(e.pointerId,{x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,t:performance.now(),moved:false,trail:[]});
+  const p={x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,t:performance.now(),moved:false,trail:[]};
+  ptrs.set(e.pointerId,p);
+  const gs=stringAt(e.clientX,e.clientY);
+  if(gs) p.grab={s:gs,on:false,timer:setTimeout(()=>{ if(ptrs.get(e.pointerId)!==p || !strings.includes(gs) || gs.moving) return;   // κρατάς ακίνητο το δάχτυλο στη μέση της χορδής = την «πιάνεις»
+    p.grab.on=true; gs.moving=true; p.grab.a={...gs.a}; p.grab.b={...gs.b}; if(navigator.vibrate) try{navigator.vibrate(15)}catch(e){} },420)};
 });
 cv.addEventListener('pointermove',e=>{
   const p=ptrs.get(e.pointerId); if(!p) return;
@@ -678,6 +682,13 @@ cv.addEventListener('pointermove',e=>{
       s.deleting = diff < -6 || Math.hypot(nx-o.x,ny-o.y) < 34;   // έφτασε δίπλα στην άλλη τελίτσα ή πέρα από αυτή = θα διαγραφεί
       if(!s.deleting && s.midi!==old && now-(s.tPrev||0)>60){ s.tPrev=now; previewNote(s); }
       p.x=nx;p.y=ny;p.t=now; continue;
+    }
+    if(p.grab){
+      const g=p.grab, far=Math.hypot(nx-p.x0,ny-p.y0)>10;
+      if(g.on){ if(far) p.moved=true;                    // ώσπου να κουνηθεί, μετράει σαν απλό πάτημα
+        if(p.moved) moveString(g,nx-p.x0,ny-p.y0,now);
+        p.x=nx;p.y=ny;p.t=now; continue; }
+      if(far){ clearTimeout(g.timer); p.grab=null; }     // κουνήθηκε πριν το κράτημα: κανονικό πέρασμα (παίζει)
     }
     if(p.hold){
       const h=p.hold;
@@ -699,7 +710,8 @@ cv.addEventListener('pointermove',e=>{
       const dt=Math.max(1,now-p.t), speed=Math.hypot(nx-p.x,ny-p.y)/dt;
       for(const s of strings){ const t=segX({x:p.x,y:p.y},{x:nx,y:ny},s.a,s.b); if(t>=0) pluck(s,t,speed); }
       for(const d of drums){                             // σύρσιμο που μπαίνει στο τύμπανο το χτυπά
-        if(Math.hypot(p.x-d.x,p.y-d.y)>d.r && Math.hypot(nx-d.x,ny-d.y)<=d.r && now-d.t0>60){ hitDrum(d,nx,ny,Math.min(1,0.5+speed/3)); latRecord(evT); } }
+        if(Math.hypot(p.x-d.x,p.y-d.y)>d.r && Math.hypot(nx-d.x,ny-d.y)<=d.r && now-d.t0>60){ hitDrum(d,nx,ny,Math.min(1,0.5+speed/3)); latRecord(evT); p.rub=null; } }
+      rubDrum(p,nx,ny,evT);
       p.trail.push({x:nx,y:ny,life:1});
     }
     p.x=nx;p.y=ny;p.t=now;
@@ -707,6 +719,7 @@ cv.addEventListener('pointermove',e=>{
 });
 function up(e){
   const p=ptrs.get(e.pointerId); if(!p) return; ptrs.delete(e.pointerId);
+  if(p.grab){ clearTimeout(p.grab.timer); if(p.grab.on) p.grab.s.moving=false; }
   if(p.hold){ clearTimeout(p.hold.timer); p.hold.d.moving=false;
     if(p.hold.on){ const d=p.hold.d; d.x=Math.min(W,Math.max(0,d.x)); d.y=Math.min(H,Math.max(0,d.y)); return; } }
   if(p.drag){
@@ -738,6 +751,32 @@ function hitEnd(x,y){      // η πιο κοντινή τελίτσα μέσα �
   for(let i=strings.length-1;i>=0;i--){ const s=strings[i];
     for(const end of ['a','b']){ const d=Math.hypot(s[end].x-x,s[end].y-y); if(d<bd){bd=d;best={s,end};} } }
   return best;
+}
+// Κούνημα του δαχτύλου μέσα στο τύμπανο: ένα χτύπημα κάθε RUB_DIST px. Πιο γρήγορα = πιο πυκνά και πιο δυνατά.
+// Η ταχύτητα βγαίνει από τους χρόνους των γεγονότων αφής (ts). Στον οδηγό μελωδίας δεν ισχύει, για να μην τρέχουν οι νότες.
+const RUB_DIST=28, RUB_GAP=60;
+function rubDrum(p,x,y,ts){
+  const d=guide?null:drumAt(x,y);
+  if(!d || Math.hypot(x-d.x,y-d.y)>d.r || Math.hypot(p.x-d.x,p.y-d.y)>d.r){ p.rub=null; return; }
+  let r=p.rub;
+  if(!r || r.d!==d || ts-r.last>150 || ts-r.t0>450) r=p.rub={d,dist:0,t0:ts,last:ts};   // παύση ή σχεδόν ακίνητο δάχτυλο: νέα μέτρηση
+  r.dist+=Math.hypot(x-p.x,y-p.y); r.last=ts;
+  const dt=ts-r.t0;
+  if(r.dist>=RUB_DIST && dt>=RUB_GAP && performance.now()-d.t0>=RUB_GAP-10){
+    hitDrum(d,x,y,Math.min(1,0.15+r.dist/dt/2)); r.dist=0; r.t0=ts; }
+}
+function stringAt(x,y){      // η πιο κοντινή χορδή που πιάνεται από τη μέση (όχι οι σταθερές νότες του οδηγού μελωδίας)
+  let best=null,bd=HANDLE_R;
+  for(let i=strings.length-1;i>=0;i--){ const s=strings[i]; if(s.fixed!=null||s.moving) continue;
+    const d=distSeg(x,y,s); if(d<bd){bd=d;best=s;} }
+  return best;
+}
+function moveString(g,dx,dy,now){      // όλη η χορδή μαζί: ίδιο μήκος, νέο ύψος = νέα νότα. Μένει μέσα στον ελεύθερο χώρο.
+  const {s,a,b}=g, old=s.midi, lim=(v,lo,hi)=>Math.min(Math.max(0,hi),Math.max(Math.min(0,lo),v));
+  dx=lim(dx,-Math.min(a.x,b.x),W-Math.max(a.x,b.x));
+  dy=lim(dy,INSET.top-Math.min(a.y,b.y),H-INSET.bottom-Math.max(a.y,b.y));
+  s.a={x:a.x+dx,y:a.y+dy}; s.b={x:b.x+dx,y:b.y+dy}; applyPitch(s);
+  if(s.midi!==old && now-(s.tPrev||0)>60){ s.tPrev=now; previewNote(s); }
 }
 function previewNote(s){ if(!ac) return; toneB=0.5; toneV=1; toneFreq=s.freq; toneDur=durFrom(s.props); SOUNDS[sndOf(s)].play(s.freq,0.35); }
 function tick(f,v){ if(!ac) return; const t=ac.currentTime,g=ac.createGain(); g.connect(master); envOsc('sine',f,t,0.002,0.08,v,g); }
@@ -1376,7 +1415,7 @@ function frame(now){
     const grow=Math.min(1,(now-s.born)/250);
     const col=s.deleting?'hsl(0,95%,60%)':`hsl(${s.hue},95%,${60+Math.min(25,amp*1.5)}%)`, fade=guideDim&&s!==guideTarget?0.4:1;   // κόκκινη = θα διαγραφεί μόλις αφήσεις· αχνή = δεν είναι η επόμενη του οδηγού
     cx.lineCap='round';
-    const tk=0.5+1.7*s.th;   // πάχος γραμμής
+    const tk=(0.5+1.7*s.th)*(s.moving?1.6:1);   // πάχος γραμμής· πιο παχιά όσο μετακινείται
     for(const [lw0,al] of [[10,0.08],[4,0.25],[1.6,1]]){ const lw=lw0*tk;
       cx.beginPath();
       const segs=40;
